@@ -11,6 +11,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
         * { box-sizing: border-box; font-family: 'Inter', sans-serif; }
@@ -696,6 +697,17 @@
          MODAL: CRIAR / EDITAR MEMBRO & TAXAS
     =========================================== -->
     <button id="fab-save" onclick="saveAllPending()" class="no-print hidden fixed bottom-5 right-5 z-40 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-3.5 rounded-full shadow-lg text-sm font-bold">💾 Salvar alterações</button>
+
+    <div id="celebrate-modal" class="fixed inset-0 z-[70] hidden bg-black/70 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-7 text-center shadow-2xl">
+            <div id="cele-icon" class="text-7xl mb-3"></div>
+            <h3 id="cele-msg" class="text-lg font-bold text-slate-800"></h3>
+            <div class="mt-5 flex flex-col sm:flex-row gap-2 justify-center">
+                <button type="button" onclick="copyConquista()" class="px-4 py-2.5 rounded-xl bg-green-50 text-green-700 border border-green-200 text-sm font-semibold">📲 Copiar Conquista</button>
+                <button type="button" onclick="nextCele()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">Continuar</button>
+            </div>
+        </div>
+    </div>
 
     <div id="pw-modal" class="fixed inset-0 bg-black/60 z-50 hidden flex items-center justify-center p-4">
         <div class="bg-white rounded-2xl w-full max-w-sm p-6 space-y-4">
@@ -1443,7 +1455,7 @@
             try { const r = await api('/api/state'); if (r.ok) { const j = await r.json(); state.auditLog = j.state.auditLog || []; renderAudit(); } } catch (e) {}
         }
         // ---- Modais: role dialog, Escape e foco automático
-        const MODAL_CLOSE = { 'member-modal': () => closeMemberModal(), 'attendance-modal': () => closeAttendanceModal(), 'pw-modal': () => closePwModal() };
+        const MODAL_CLOSE = { 'celebrate-modal': () => nextCele(), 'member-modal': () => closeMemberModal(), 'attendance-modal': () => closeAttendanceModal(), 'pw-modal': () => closePwModal() };
         document.querySelectorAll('[id$="-modal"]').forEach(m => {
             m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
             const h = m.querySelector('h3');
@@ -1511,7 +1523,7 @@
         const APPLIED = {}, APPLIED_FLAG = {};
         const FA = k => APPLIED[k] || {};
         const SIT = [['', 'Todos'], ['ativo', 'Ativos'], ['ex', 'Ex-integrantes']];
-        const NIVEL_OPTS = [['', 'Todos'], ['Estreante', 'Estreante'], ['Elenco de Apoio', 'Elenco de Apoio'], ['Protagonista', 'Protagonista'], ['Mestre de Cena', 'Mestre de Cena']];
+        const NIVEL_OPTS = [['', 'Todos'], ['Figurante', 'Figurante'], ['Coadjuvante', 'Coadjuvante'], ['Protagonista', 'Protagonista'], ['Mestre da Atuação', 'Mestre da Atuação']];
         const FILTER_DEFS = {
             pecas: [{ k: 'q', l: 'Buscar', t: 'text', ph: 'Peça, personagem ou ator' }, { k: 'peca', l: 'Peça', t: 'sel', o: 'pecas' }, { k: 'sit', l: 'Personagens', t: 'sel', o: [['', 'Todos'], ['alocado', 'Com intérprete'], ['livre', 'Sem intérprete']] }, { k: 'membro', l: 'Intérprete', t: 'sel', o: 'membros' }],
             faltas: [{ k: 'q', l: 'Buscar', t: 'text', ph: 'Título do ensaio' }, { k: 'de', l: 'De', t: 'date' }, { k: 'ate', l: 'Até', t: 'date' }],
@@ -1769,6 +1781,58 @@
                 const heads = [...t.querySelectorAll('thead th')].map(th => th.textContent.trim());
                 t.querySelectorAll('tbody tr').forEach(tr => [...tr.children].forEach((td, i) => { if (heads[i] !== undefined) td.setAttribute('data-label', heads[i]); }));
             });
+        }
+
+        // ---- Gamificação: radar, top 5, celebração com confetes
+        function camarimAlvo() { const id = camSel || (currentUser && currentUser.memberId) || null, m = id && state.members.find(x => x.id === id); return m && isActor(m) ? m : null; }
+        function renderGameCharts() {
+            const m = camarimAlvo(), top = rankingXP(false).slice(0, 5);
+            if (m) {
+                const g = calcularGamificacaoMembro(m.id), pago = (Number(m.txEncontro) || 0) + (Number(m.txEquipe) || 0), meta = metaDe(m);
+                const vals = [g.pct ?? 0, Math.min(100, g.melhor / 10 * 100), Math.min(100, g.personagens.length / 3 * 100), (meta > 0 && m.txEncontro !== undefined) ? Math.min(100, pago / meta * 100) : 0].map(Math.round);
+                mkChart('ch-radar', { type: 'radar', data: { labels: ['Assiduidade', 'Sequência de Ensaios', 'Versatilidade de Papéis', 'Compromisso Financeiro'], datasets: [{ label: m.name, data: vals, backgroundColor: 'rgba(99,102,241,.25)', borderColor: '#6366f1', pointBackgroundColor: '#6366f1' }] }, options: { responsive: true, maintainAspectRatio: false, scales: { r: { min: 0, max: 100, ticks: { stepSize: 25, backdropColor: 'transparent' } } }, plugins: { legend: { display: false } } } });
+            }
+            mkChart('ch-top5xp', { type: 'bar', data: { labels: top.map(r => r.m.name), datasets: [{ label: 'XP', data: top.map(r => r.xp), backgroundColor: '#8b5cf6', borderRadius: 6 }] }, options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true } } } });
+        }
+        function animateBars() { requestAnimationFrame(() => document.querySelectorAll('[data-w]').forEach(b => { b.style.width = b.dataset.w + '%'; })); }
+        let celeCur = null;
+        const celeQ = [];
+        const celeKey = () => 'teatro_cele_' + (currentUser ? currentUser.id : 0);
+        function checkCelebrations() {
+            if (!currentUser) return;
+            let st = null;
+            try { st = JSON.parse(localStorage.getItem(celeKey())); } catch (e) {}
+            const first = !st; st = st || { m: {} };
+            state.members.filter(m => m.active !== false && isActor(m)).forEach(m => {
+                if (!isMaster() && m.id !== currentUser.memberId) return;
+                const g = calcularGamificacaoMembro(m.id);
+                if (!g) return;
+                const keys = [...BADGES_AUTO.filter(b => g.auto[b.k]).map(b => b.k), ...g.manuais], lvl = NIVEIS.indexOf(g.nivel), old = st.m[m.id];
+                if (old && !first) {
+                    if (lvl > old.lvl) celeQ.push({ name: m.name, kind: 'nivel', title: g.nivel.nome, icon: g.nivel.icon });
+                    keys.filter(k => !old.b.includes(k)).forEach(k => { const b = [...BADGES_AUTO, ...BADGES_MANUAL].find(x => x.k === k); if (b) celeQ.push({ name: m.name, kind: 'badge', title: b.n, icon: b.e }); });
+                }
+                st.m[m.id] = { lvl: Math.max(lvl, old ? old.lvl : 0), b: [...new Set([...(old ? old.b : []), ...keys])] };
+            });
+            try { localStorage.setItem(celeKey(), JSON.stringify(st)); } catch (e) {}
+            showNextCele();
+        }
+        function showNextCele() {
+            const m = document.getElementById('celebrate-modal');
+            if (!m || !m.classList.contains('hidden') || !celeQ.length) return;
+            if ([...document.querySelectorAll('[id$="-modal"]')].some(x => x !== m && !x.classList.contains('hidden'))) return;
+            celeCur = celeQ.shift();
+            const c = celeCur, art = { 'Figurante': 'um', 'Coadjuvante': 'um', 'Protagonista': 'um(a)', 'Mestre da Atuação': 'um' }[c.title] || 'um';
+            document.getElementById('cele-icon').textContent = c.icon;
+            document.getElementById('cele-msg').innerHTML = c.kind === 'nivel' ? `Parabéns, ${esc(c.name)}! Você agora é ${art} <b class="text-indigo-700">${esc(c.title)}</b>!` : `Parabéns, ${esc(c.name)}! Você conquistou a insígnia <b class="text-indigo-700">${esc(c.title)}</b>!`;
+            m.classList.remove('hidden');
+            if (typeof confetti === 'function') { confetti({ particleCount: 160, spread: 80, origin: { y: 0.6 } }); setTimeout(() => confetti({ particleCount: 90, spread: 110, origin: { x: 0.2, y: 0.7 } }), 250); }
+        }
+        function nextCele() { document.getElementById('celebrate-modal').classList.add('hidden'); celeCur = null; setTimeout(showNextCele, 200); }
+        function copyConquista() {
+            if (!celeCur) return;
+            const c = celeCur;
+            copyText(`🎉 *Conquista desbloqueada!*\n${c.icon} ${c.name} ${c.kind === 'nivel' ? 'agora é *' + c.title + '*' : 'conquistou a insígnia *' + c.title + '*'}\n👏 Parabéns, equipe EncenaPro!`, 'Conquista copiada! Cole no grupo da equipe.');
         }
 
         // ==========================================
@@ -2333,14 +2397,15 @@
         // ==========================================
         const XP = { P: 100, STREAK3: 30, FSJ: -50, CHAR: 25, QUITADO: 100, MANUAL: 50 };
         const NIVEIS = [
-            { min: 0, icon: '🌱', nome: 'Estreante', faixa: '0 a 299 XP' }, { min: 300, icon: '🎭', nome: 'Elenco de Apoio', faixa: '300 a 699 XP' },
-            { min: 700, icon: '🌟', nome: 'Protagonista', faixa: '700 a 1199 XP' }, { min: 1200, icon: '👑', nome: 'Mestre de Cena', faixa: '1200+ XP' }];
+            { min: 0, icon: '🎬', nome: 'Figurante', faixa: '0 a 199 XP' }, { min: 200, icon: '🎭', nome: 'Coadjuvante', faixa: '200 a 499 XP' },
+            { min: 500, icon: '🌟', nome: 'Protagonista', faixa: '500 a 999 XP' }, { min: 1000, icon: '👑', nome: 'Mestre da Atuação', faixa: '1000+ XP' }];
         const BADGES_AUTO = [
-            { k: 'blindada', e: '🛡️', n: 'Presença Blindada', d: '5 ou mais presenças (P) seguidas' },
+            { k: 'mestre', e: '🎭', n: 'Mestre da Atuação', d: 'Atingir 1000 XP e 95% ou mais de presença' },
+            { k: 'chama', e: '🔥', n: 'Chama Inabalável', d: '5 presenças seguidas, sem nenhuma falta no meio' },
+            { k: 'pontual', e: '⏱️', n: 'Pontualidade Britânica', d: 'Nenhuma falta sem justificativa (mínimo de 3 ensaios)' },
+            { k: 'camaleao', e: '🎬', n: 'Camaleão do Palco', d: 'Atuar em 2 ou mais personagens diferentes' },
             { k: 'pilar', e: '💎', n: 'Pilar da Equipe', d: '100% de presença em pelo menos 4 ensaios, sem nenhuma FJ ou FSJ' },
-            { k: 'camaleao', e: '🎭', n: 'Camaleão', d: 'Escalado em 2 ou mais personagens' },
-            { k: 'emdia', e: '🤝', n: 'Compromisso em Dia', d: 'Tx. Encontro e Tx. Equipe 100% quitadas' },
-            { k: 'zerobolo', e: '⚡', n: 'Zero Bolo', d: 'Pelo menos 3 ensaios e nenhuma falta sem justificativa' }];
+            { k: 'emdia', e: '🤝', n: 'Compromisso em Dia', d: 'Tx. Encontro e Tx. Equipe 100% quitadas' }];
         const BADGES_MANUAL = [
             { k: 'texto', e: '📜', n: 'Texto na Ponta da Língua', d: 'Decorou as falas rápido / largou o papel no ensaio (concedida pela coordenação)' },
             { k: 'salvavidas', e: '🛟', n: 'Salva-Vidas de Cena', d: 'Cobriu um colega ausente ou ajudou nos bastidores, figurino ou som (concedida pela coordenação)' },
@@ -2350,12 +2415,12 @@
             const m = state.members.find(x => x.id === membroId);
             if (!m) return null;
             const ms = state.meetings.filter(t => t.attendance && t.attendance[m.id]).sort((a, b) => (a.date + a.id).localeCompare(b.date + b.id));
-            let xp = 0, chama = 0, melhor = 0, p = 0, fj = 0, fsj = 0, ultimo = null;
+            let xp = 0, chama = 0, melhor = 0, p = 0, fj = 0, fsj = 0, ultimo = null, estrita = 0, melhorEstrita = 0;
             ms.forEach(t => {
                 const s = t.attendance[m.id]; ultimo = s;
-                if (s === 'P') { p++; chama++; melhor = Math.max(melhor, chama); xp += XP.P; if (chama % 3 === 0) xp += XP.STREAK3; }
-                else if (s === 'FSJ') { fsj++; chama = 0; xp += XP.FSJ; }
-                else if (s === 'FJ') fj++;
+                if (s === 'P') { p++; chama++; estrita++; melhorEstrita = Math.max(melhorEstrita, estrita); melhor = Math.max(melhor, chama); xp += XP.P; if (chama % 3 === 0) xp += XP.STREAK3; }
+                else if (s === 'FSJ') { fsj++; chama = 0; estrita = 0; xp += XP.FSJ; }
+                else if (s === 'FJ') { fj++; estrita = 0; }
             });
             const chars = state.characters.filter(c => c.memberId === m.id);
             const pago = (Number(m.txEncontro) || 0) + (Number(m.txEquipe) || 0);
@@ -2363,7 +2428,8 @@
             const manuais = (m.badges || []).filter(k => BADGES_MANUAL.some(b => b.k === k));
             xp = Math.max(0, xp + chars.length * XP.CHAR + (quitado ? XP.QUITADO : 0) + manuais.length * XP.MANUAL);
             const validos = p + fj + fsj;
-            const auto = { blindada: melhor >= 5, pilar: validos >= 4 && p === validos, camaleao: chars.length >= 2, emdia: quitado, zerobolo: validos >= 3 && fsj === 0 };
+            const pctV = pctOf(p, fj, fsj);
+            const auto = { mestre: xp >= 1000 && pctV !== null && pctV >= 95, chama: melhorEstrita >= 5, pontual: validos >= 3 && fsj === 0, camaleao: chars.length >= 2, pilar: validos >= 4 && p === validos, emdia: quitado };
             const nivel = [...NIVEIS].reverse().find(n => xp >= n.min), prox = NIVEIS[NIVEIS.indexOf(nivel) + 1] || null;
             return { m, xp, nivel, prox, progresso: prox ? Math.round(((xp - nivel.min) / (prox.min - nivel.min)) * 100) : 100,
                 chama, melhor, protegida: chama > 0 && (ultimo === 'FJ' || ultimo === 'NA'), p, fj, fsj, validos, pct: pctOf(p, fj, fsj), auto, manuais,
@@ -2399,9 +2465,9 @@
             if (!m) return box('<p class="text-sm text-slate-500">Seu usuário ainda não está vinculado a um membro. Peça ao Master para fazer o vínculo na aba Acessos e Permissões.</p>');
             if (!isActor(m)) return box(`<p class="text-sm text-slate-500">${esc(m.name)} faz parte da direção/apoio e não participa da gamificação.</p>`);
             const g = calcularGamificacaoMembro(m.id);
-            const card = (b, on) => `<div title="${esc(b.n)}: ${esc(b.d)}" class="p-3 rounded-xl border text-center ${on ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-200 opacity-50'}"><div class="text-2xl ${on ? '' : 'grayscale'}">${b.e}</div><p class="text-xs font-bold text-slate-800 mt-1">${esc(b.n)}</p><p class="text-[10px] text-slate-500 mt-0.5">${on ? 'Conquistada!' : esc(b.d)}</p></div>`;
+            const card = (b, on) => `<div title="${esc(b.n)}: ${esc(b.d)}" class="p-3 rounded-xl border-2 text-center ${on ? 'bg-gradient-to-b from-amber-50 to-violet-50 border-amber-400 shadow-sm' : 'bg-slate-50 border-slate-200'}"><div class="relative inline-block text-2xl ${on ? '' : 'grayscale opacity-40'}">${b.e}${on ? '' : '<span class="absolute -bottom-1 -right-3 text-sm grayscale-0 opacity-100">🔒</span>'}</div><p class="text-xs font-bold ${on ? 'text-violet-800' : 'text-slate-500'} mt-1">${esc(b.n)}</p><p class="text-[10px] text-slate-500 mt-0.5">${on ? '✨ Desbloqueada!' : esc(b.d)}</p></div>`;
             return box(`<div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xl font-extrabold text-slate-800">${esc(m.name)}</p><p class="text-sm font-semibold text-indigo-700">${g.nivel.icon} ${g.nivel.nome} · ${g.xp} XP</p></div><div class="text-2xl font-extrabold text-orange-600">${chamaTxt(g)}</div></div>
-                <div><div class="h-3 bg-slate-100 rounded-full overflow-hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${g.progresso}"><div class="h-3 bg-indigo-500 rounded-full transition-all duration-700" style="width:${g.progresso}%"></div></div><p class="text-[11px] text-slate-500 mt-1">${g.prox ? `Faltam ${g.prox.min - g.xp} XP para ${g.prox.icon} ${g.prox.nome}` : 'Nível máximo alcançado!'}</p></div>
+                <div><div class="h-3 bg-slate-100 rounded-full overflow-hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${g.progresso}"><div class="h-3 bg-indigo-500 rounded-full transition-all duration-700" style="width:0%" data-w="${g.progresso}"></div></div><p class="text-[11px] text-slate-500 mt-1">${g.prox ? `Faltam ${g.prox.min - g.xp} XP para ${g.prox.icon} ${g.prox.nome}` : 'Nível máximo alcançado!'}</p></div>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${BADGES_AUTO.map(b => card(b, g.auto[b.k])).join('')}${BADGES_MANUAL.map(b => card(b, g.manuais.includes(b.k))).join('')}</div>
                 <div><p class="text-xs font-bold text-slate-600 mb-1">Personagens que interpreta</p>${g.personagens.map(x => `<p class="text-sm text-slate-700"><b>${esc(x.nome)}</b> <span class="text-slate-400">— ${esc(x.peca)}</span></p>`).join('') || '<p class="text-sm text-slate-400">Ainda não foi escalado em nenhum personagem.</p>'}</div>`);
         }
@@ -2436,7 +2502,10 @@
                 <div class="overflow-x-auto">${tbl(['Nível', 'Faixa de XP'], NIVEIS.map(n => [n.icon + ' ' + n.nome, n.faixa]))}</div>
                 <div class="overflow-x-auto">${tbl(['Insígnia', 'Como conquistar', 'Tipo'], [...BADGES_AUTO.map(b => [b.e + ' ' + b.n, b.d, 'Automática']), ...BADGES_MANUAL.map(b => [b.e + ' ' + b.n, b.d, 'Manual (+50 XP)'])])}</div>
                 <div class="overflow-x-auto">${tbl(['Desempate', 'Critério'], [['1º', 'Maior XP'], ['2º', 'Maior % de presença'], ['3º', 'Mais presenças'], ['4º', 'Maior sequência (chama)'], ['5º', 'Mais conquistas'], ['6º', 'Continua igual: mesma posição']])}</div></div>`;
-            el.innerHTML = camarimHtml() + `<div class="bg-white p-5 rounded-2xl border border-slate-200 space-y-3"><div><h3 class="text-lg font-bold text-slate-800">Ranking de Engajamento (XP)</h3><p class="text-xs text-slate-500">Só atores/atrizes ativos entram. Passe o mouse (ou toque) nas insígnias para ver o que significam.${edit ? ' O botão Ações da última coluna concede ou retira as insígnias manuais.' : ''}</p></div><div class="overflow-x-auto"><table class="table-cards w-full text-left text-sm border-collapse min-w-[560px]"><thead><tr class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase border-y border-slate-200"><th class="py-2.5 px-3">Membro</th><th class="py-2.5 px-3">Nível</th><th class="py-2.5 px-3">XP</th><th class="py-2.5 px-3">🔥 Sequência</th><th class="py-2.5 px-3">🏅 Conquistas</th>${edit ? '<th class="py-2.5 px-3">Ações</th>' : ''}</tr></thead><tbody class="divide-y divide-slate-100">${rows}</tbody></table></div></div>` + regras;
+            dropChart('ch-radar'); dropChart('ch-top5xp');
+            const chartsHtml = `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 kpi-grid"><div class="bg-white p-5 rounded-2xl border border-slate-200"><h3 class="text-sm font-bold text-slate-700 mb-2">Perfil do membro (radar)</h3>${camarimAlvo() ? '<div class="relative h-64"><canvas id="ch-radar"></canvas></div>' : '<p class="text-sm text-slate-500">Vincule seu usuário a um membro (ou escolha um em "Ver Camarim de") para ver o radar.</p>'}</div><div class="bg-white p-5 rounded-2xl border border-slate-200"><h3 class="text-sm font-bold text-slate-700 mb-2">Top 5 do elenco por XP</h3><div class="relative h-64"><canvas id="ch-top5xp"></canvas></div></div></div>`;
+            el.innerHTML = camarimHtml() + chartsHtml + `<div class="bg-white p-5 rounded-2xl border border-slate-200 space-y-3"><div><h3 class="text-lg font-bold text-slate-800">Ranking de Engajamento (XP)</h3><p class="text-xs text-slate-500">Só atores/atrizes ativos entram. Passe o mouse (ou toque) nas insígnias para ver o que significam.${edit ? ' O botão Ações da última coluna concede ou retira as insígnias manuais.' : ''}</p></div><div class="overflow-x-auto"><table class="table-cards w-full text-left text-sm border-collapse min-w-[560px]"><thead><tr class="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase border-y border-slate-200"><th class="py-2.5 px-3">Membro</th><th class="py-2.5 px-3">Nível</th><th class="py-2.5 px-3">XP</th><th class="py-2.5 px-3">🔥 Sequência</th><th class="py-2.5 px-3">🏅 Conquistas</th>${edit ? '<th class="py-2.5 px-3">Ações</th>' : ''}</tr></thead><tbody class="divide-y divide-slate-100">${rows}</tbody></table></div></div>` + regras;
+            renderGameCharts();
         }
 
         function renderAll() {
@@ -2684,6 +2753,8 @@ const rkf = FA('ranking'), rkAll = rankingXP(!!rkf.ex);
             renderFeedback(); renderProntidao(); renderCamarimDash(); renderGame(); renderAvisos(); renderReports(); renderAccess(); renderMine(); renderBell();
             renderDashCharts();
             applyTableLabels();
+            checkCelebrations();
+            animateBars();
             applyPermissions();
             refreshDirty();
             lucide.createIcons();
